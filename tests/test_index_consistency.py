@@ -57,6 +57,62 @@ status: included
         self.assertEqual([], errors)
         self.assertEqual(1, entries)
 
+    def test_one_good_row_cannot_hide_a_second_row_without_general_evidence(self):
+        project = "- [Beta](https://github.com/example/beta) - Second entry."
+        for suffix in (
+            "",
+            " [Assessment](https://example.com/other)",
+            " [Domain assessment](https://example.com/domain)",
+            f" [TL;DR]({GENERAL_INDEX_BLOB_BASE}/TLDR.md#beta)",
+        ):
+            with self.subTest(suffix=suffix):
+                readme = f"## Organizational Building Blocks\n{self.valid_entry}\n{project}{suffix}"
+                self.assert_error_contains(readme, "README.md:3")
+                self.assert_error_contains(readme, "exactly one general assessment")
+
+    def test_extra_general_links_on_a_valid_entry_are_not_ignored(self):
+        for extra in (
+            f"[Assessment]({GENERAL_INDEX_BLOB_BASE}/assessments/be/beta.md)",
+            f"[Other]({GENERAL_INDEX_BLOB_BASE}/assessments/be/beta.md)",
+            "[General assessment](https://example.com/other)",
+        ):
+            with self.subTest(extra=extra):
+                self.assert_error_contains(self.valid_entry + " " + extra,
+                                           "exactly one general assessment")
+
+    def test_copying_a_curated_identity_is_reported_by_the_validator(self):
+        self.assert_error_contains(self.valid_entry + "\n" + self.valid_entry,
+                                   "duplicate canonical Index assessment")
+
+    def test_canonical_links_cannot_hide_conflicting_anchors(self):
+        for name in ("RANKINGS", "TLDR"):
+            with self.subTest(name=name):
+                line = self.valid_entry + f" [Other]({GENERAL_INDEX_BLOB_BASE}/{name}.md#beta)"
+                self.assert_error_contains(line, "ambiguous general Index")
+
+    def test_domain_supplement_and_unrelated_sections_are_preserved(self):
+        readme = (
+            f"## Contents\n- [Guide]({GENERAL_INDEX_BLOB_BASE}/CONTRIBUTOR_START.md)\n"
+            "## Organizational Building Blocks\n" + self.valid_entry
+            + " [SWE assessment](https://github.com/example/swe/blob/main/assessments/alpha.md)"
+            + "\n## Related Awesome Lists\n- [Other list](https://github.com/example/list)"
+        )
+        self.assertEqual(validate(readme, self.index_dir), ([], 1))
+
+    def test_domain_view_cannot_replace_the_general_link(self):
+        readme = (self.valid_entry + "\n## Priority Domain Views\n### Science\n"
+                  "- [Beta](https://example.com/beta) - [Science assessment](https://example.com/b)")
+        self.assert_error_contains(readme, "README.md:4: expected exactly one")
+
+    def test_ignore_fenced_examples_and_flag_detached_links(self):
+        for fence in ("```", "~~~~"):
+            with self.subTest(fence=fence):
+                text = (f"{fence}md\n## Organizational Building Blocks\n"
+                        f"{self.valid_entry}\n{fence}\n{self.valid_entry}")
+                self.assertEqual(validate(text, self.index_dir), ([], 1))
+        loose = self.valid_entry.removeprefix("- ")
+        self.assert_error_contains(self.valid_entry + "\n" + loose, "README.md:2")
+
     def test_legacy_assessment_label_still_passes(self):
         readme = self.valid_entry.replace("[General assessment]", "[Assessment]")
         errors, entries = validate(readme, self.index_dir)
@@ -158,6 +214,18 @@ status: included
         self.assert_error_contains(
             self.valid_entry, "general Index RANKINGS.md has no explicit anchor"
         )
+
+    def test_only_one_exact_table_anchor_can_back_a_curated_link(self):
+        for name in ("RANKINGS.md", "TLDR.md"):
+            path = self.index_dir / name
+            text = path.read_text()
+            for change in ('data-id="alpha"', 'id="ALPHA"'):
+                with self.subTest(page=name, attribute=change):
+                    path.write_text(text.replace('id="alpha"', change))
+                    self.assert_error_contains(self.valid_entry, f"{name} has no explicit anchor")
+            path.write_text(text + text)
+            self.assert_error_contains(self.valid_entry, f"{name} repeats anchor")
+            path.write_text(text)
 
     def test_state_vector_duplication_fails(self):
         readme = self.valid_entry.replace(

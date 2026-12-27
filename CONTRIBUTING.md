@@ -107,7 +107,7 @@ When only the general assessment exists:
 When a separate domain-specific assessment also exists:
 
 ```md
-- [Project](https://github.com/org/repo) — ... [General assessment](https://github.com/opensiro/vsm-harness-index/blob/main/assessments/pr/project.md) · [<Domain> assessment](https://github.com/owner/domain-index/...) · [TL;DR](https://github.com/opensiro/vsm-harness-index/blob/main/TLDR.md#project).
+- [Project](https://github.com/org/repo) — ... [General assessment](https://github.com/opensiro/vsm-harness-index/blob/main/assessments/pr/project.md) · [<Domain> assessment](https://github.com/owner/domain-index/...) · [TL;DR](https://github.com/opensiro/vsm-harness-index/blob/main/TLDR.md#project) · [Ranking](https://github.com/opensiro/vsm-harness-index/blob/main/RANKINGS.md#project).
 ```
 
 A good entry can usually be derived from three questions:
@@ -124,13 +124,15 @@ Avoid generic feature inventories such as `memory · tools · MCP · planning` u
 
 `index-consistency` complements `awesome-lint`. Formatting remains the job of `awesome-lint`; the consistency job checks deterministic relationships to a read-only checkout of the current canonical **general Index**.
 
-For each curated README entry that links a general Index assessment, it verifies that:
+Keep each project on one bullet line in **Organizational Building Blocks** or **Priority Domain Views**. Both the metrics renderer and the consistency check require exactly one general assessment per entry and one entry per general `harness_id`. An optional domain link can supplement that assessment. Navigation and related lists are outside the project count.
+
+The consistency check also verifies the following for each entry.
 
 - the referenced assessment exists and its own `status` is `included`, even when generated files still have links to an older assessment;
 - each of `status`, `harness_id` and `repository` occurs exactly once in the assessment header;
 - the assessment filename and canonical `harness_id` agree;
 - the entry's upstream repository matches the assessment `repository` field;
-- the linked TL;DR and Ranking anchors use that `harness_id` and exist in the canonical generated files;
+- the entry has one general TL;DR link and one general Ranking link, both using that `harness_id` with anchors in the canonical generated files;
 - the entry does not copy a six-state vector, per-system state assignment, or numeric rank that belongs in the Index.
 
 The validator deliberately does **not** decide whether a harness is representative, organizationally distinctive, well evidenced, relevant to a domain, or currently important. Those remain curation judgments.
