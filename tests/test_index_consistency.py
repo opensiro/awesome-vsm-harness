@@ -94,6 +94,49 @@ status: included
         )
         self.assert_error_contains(readme, "no general-Index-backed curated harness entries")
 
+    def test_stale_anchors_cannot_admit_a_non_included_assessment(self):
+        path = self.index_dir / "assessments" / "al" / "alpha.md"
+        source = path.read_text(encoding="utf-8")
+        for status in ("proposed", "excluded-no-agentic-vsm", "unknown", "", None):
+            with self.subTest(status=status):
+                field = "" if status is None else f"status: {status}"
+                path.write_text(source.replace("status: included", field), encoding="utf-8")
+                self.assert_error_contains(self.valid_entry, "expected 'included'")
+
+    def test_conflicting_status_is_ambiguous_in_either_order(self):
+        path = self.index_dir / "assessments" / "al" / "alpha.md"
+        source = path.read_text(encoding="utf-8")
+        for pair in ("proposed\nstatus: included", "included\nstatus: proposed"):
+            with self.subTest(pair=pair):
+                path.write_text(
+                    source.replace("status: included", f"status: {pair}"), encoding="utf-8"
+                )
+                self.assert_error_contains(
+                    self.valid_entry, "duplicate general assessment field 'status'"
+                )
+
+    def test_duplicate_identity_fields_cannot_be_overwritten(self):
+        path = self.index_dir / "assessments" / "al" / "alpha.md"
+        source = path.read_text(encoding="utf-8")
+        for field in ("harness_id", "repository"):
+            with self.subTest(field=field):
+                path.write_text(
+                    source.replace(f"{field}:", f"{field}: different\n{field}:"),
+                    encoding="utf-8",
+                )
+                self.assert_error_contains(
+                    self.valid_entry, f"duplicate general assessment field '{field}'"
+                )
+
+    def test_empty_generated_files_cannot_confirm_anchors(self):
+        for name in ("TLDR.md", "RANKINGS.md"):
+            with self.subTest(name=name):
+                path = self.index_dir / name
+                original = path.read_text(encoding="utf-8")
+                path.write_text("", encoding="utf-8")
+                self.assert_error_contains(self.valid_entry, f"{name} has no explicit anchor")
+                path.write_text(original, encoding="utf-8")
+
     def test_missing_assessment_fails(self):
         readme = self.valid_entry.replace("/assessments/al/alpha.md", "/assessments/mi/missing.md")
         self.assert_error_contains(readme, "general assessment does not exist")

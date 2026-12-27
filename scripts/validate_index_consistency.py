@@ -48,7 +48,10 @@ def parse_front_matter(text: str) -> dict[str, str]:
         if ":" not in line:
             continue
         key, value = line.split(":", 1)
-        result[key.strip()] = value.strip().strip('"').strip("'")
+        key = key.strip()
+        if key in {"harness_id", "repository", "status"} and key in result:
+            raise ValueError(f"duplicate general assessment field {key!r}")
+        result[key] = value.strip().strip('"').strip("'")
     return {}
 
 
@@ -130,7 +133,19 @@ def validate(readme_text: str, index_dir: Path) -> tuple[list[str], int]:
             errors.append(f"{prefix}: assessment link points at a stale or premature path: {actual_relative}; expected {resolved_relative}")
             continue
 
-        front_matter = parse_front_matter(assessment_path.read_text(encoding="utf-8"))
+        try:
+            front_matter = parse_front_matter(assessment_path.read_text(encoding="utf-8"))
+        except ValueError as exc:
+            errors.append(f"{prefix}: {exc}")
+            continue
+
+        status = front_matter.get("status")
+        if status != "included":
+            errors.append(
+                f"{prefix}: general assessment status is {status!r}, expected 'included'"
+            )
+            continue
+
         canonical_harness_id = front_matter.get("harness_id")
         canonical_repository = front_matter.get("repository")
 
@@ -167,9 +182,9 @@ def validate(readme_text: str, index_dir: Path) -> tuple[list[str], int]:
         if expected_ranking not in urls:
             errors.append(f"{prefix}: missing general Index Ranking link {expected_ranking}")
 
-        if tldr_text and not has_explicit_anchor(tldr_text, harness_id):
+        if not has_explicit_anchor(tldr_text, harness_id):
             errors.append(f"{prefix}: general Index TLDR.md has no explicit anchor #{harness_id}")
-        if rankings_text and not has_explicit_anchor(rankings_text, harness_id):
+        if not has_explicit_anchor(rankings_text, harness_id):
             errors.append(
                 f"{prefix}: general Index RANKINGS.md has no explicit anchor #{harness_id}"
             )

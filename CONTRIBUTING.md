@@ -126,7 +126,8 @@ Avoid generic feature inventories such as `memory · tools · MCP · planning` u
 
 For each curated README entry that links a general Index assessment, it verifies that:
 
-- the referenced assessment exists;
+- the referenced assessment exists and its own `status` is `included`, even when generated files still have links to an older assessment;
+- each of `status`, `harness_id` and `repository` occurs exactly once in the assessment header;
 - the assessment filename and canonical `harness_id` agree;
 - the entry's upstream repository matches the assessment `repository` field;
 - the linked TL;DR and Ranking anchors use that `harness_id` and exist in the canonical generated files;
