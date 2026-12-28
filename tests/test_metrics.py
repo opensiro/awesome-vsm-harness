@@ -26,6 +26,14 @@ class MetricsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             metrics.parse_curated_ids(f"- A {link}\n- B {link}\n")
 
+    def test_metrics_cannot_drop_a_project_or_count_two_records_for_one_project(self):
+        base = "https://github.com/opensiro/vsm-harness-index/blob/main/assessments"
+        line = f"- [A](https://example.com/a) - A. [Assessment]({base}/al/alpha.md)"
+        for extra in ("\n- [B](https://example.com/b) - No evidence.",
+                      f" [Assessment]({base}/be/beta.md)"):
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, "exactly one"):
+                metrics.parse_curated_ids("## Organizational Building Blocks\n" + line + extra)
+
     def test_core_query_is_source_root_scoped_and_write_free(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)

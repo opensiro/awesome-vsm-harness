@@ -8,21 +8,21 @@ import re
 import sys
 from pathlib import Path
 
-GENERAL_INDEX_BLOB_BASE = "https://github.com/opensiro/vsm-harness-index/blob/main"
+GENERAL_INDEX = "https://github.com/opensiro/vsm-harness-index/"
+GENERAL_INDEX_BLOB_BASE = GENERAL_INDEX + "blob/main"
 GENERAL_ASSESSMENT_LINK_RE = re.compile(
     r"\[(?:General assessment|Assessment)\]\("
     + re.escape(GENERAL_INDEX_BLOB_BASE)
     + r"/assessments/(?:[A-Za-z0-9._-]+/)?([A-Za-z0-9._-]+)\.md\)"
 )
-# Backward-compatible import for repository-owned renderers that consume the
-# canonical general-assessment link matcher.
+# Keep the previous import name for consumers of the canonical link matcher.
 ASSESSMENT_LINK_RE = GENERAL_ASSESSMENT_LINK_RE
 MARKDOWN_LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
-STATE_VECTOR_RE = re.compile(
-    r"(?<![A-Za-z0-9])(?:A|C|P|—|\?)(?:\s+(?:A|C|P|—|\?)){5}(?![A-Za-z0-9])"
-)
+EXPLICIT_ANCHOR = re.compile(r"""<a\s+id=(["'])([^"']+)\1\s*>\s*</a>""", re.IGNORECASE)
+STATE = r"(?:[AC](?:\(P\))?|P|—|\?)"
+STATE_VECTOR_RE = re.compile(rf"(?<![A-Za-z0-9_]){STATE}(?:\s+{STATE}){{5}}(?![A-Za-z0-9_(])")
 STATE_ASSIGNMENT_RE = re.compile(
-    r"\bS(?:1|2|3\*?|4|5)\s*(?:=|:)\s*(?:A|C|P|—|\?)(?![A-Za-z0-9])"
+    rf"\bS(?:[1245]|3(?:\\?\*)?)\s*[=:]\s*{STATE}(?![A-Za-z0-9_(])"
 )
 RANK_VALUE_RE = re.compile(
     r"\b(?:autonomy\s+)?rank(?:ing)?\s*(?:#|=|:)?\s*\d+\b", re.IGNORECASE
@@ -48,62 +48,120 @@ def parse_front_matter(text: str) -> dict[str, str]:
         if ":" not in line:
             continue
         key, value = line.split(":", 1)
-        result[key.strip()] = value.strip().strip('"').strip("'")
+        key = key.strip()
+        if key in {"harness_id", "repository", "status"} and key in result:
+            raise ValueError(f"duplicate general assessment field {key!r}")
+        result[key] = value.strip().strip('"').strip("'")
     return {}
 
 
-def has_explicit_anchor(text: str, harness_id: str) -> bool:
-    pattern = re.compile(
-        r'<a\s+[^>]*id=["\']'
-        + re.escape(harness_id)
-        + r'["\'][^>]*>\s*</a>',
-        re.IGNORECASE,
-    )
-    return bool(pattern.search(text))
-
-
-def canonical_tldr_signature(text: str, harness_id: str) -> str | None:
-    anchor = f'id="{harness_id}"'
-    alternate_anchor = f"id='{harness_id}'"
+def anchored_rows(text: str) -> dict[str, list[str]]:
+    """Keep ambiguous targets visible and match fragment IDs exactly."""
+    rows: dict[str, list[str]] = {}
     for line in text.splitlines():
-        if anchor not in line and alternate_anchor not in line:
-            continue
-        if not line.lstrip().startswith("|"):
-            continue
-        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        if len(cells) < 9:
-            return None
-        signature = cells[-1]
-        return " ".join(signature.split()) or None
-    return None
+        if line.lstrip().startswith("|"):
+            for anchor in EXPLICIT_ANCHOR.finditer(line):
+                rows.setdefault(anchor.group(2), []).append(line)
+    return rows
+
+
+def matches_project_cell(row: str, relative: str, repository: str) -> bool:
+    """Resolve the anchored project cell, including the older direct-repository format."""
+    anchors = list(EXPLICIT_ANCHOR.finditer(row))
+    if len(anchors) != 1 or not repository:
+        return False
+    cell = row[anchors[0].end():].split("|", 1)[0].strip()
+    legacy = MARKDOWN_LINK_RE.fullmatch(cell)
+    if legacy:
+        return normalize_repository_url(legacy[2]) == normalize_repository_url(repository)
+    linked = re.fullmatch(
+        r"\[[^\]]+\]\((assessments/[^)\s]+)\)\s+\(\[source\]\((https?://[^)\s]+)\)\)", cell
+    )
+    return bool(linked and linked[1] == relative
+                and normalize_repository_url(linked[2]) == normalize_repository_url(repository))
+
+
+def canonical_tldr_signature(rows: list[str]) -> str | None:
+    if len(rows) != 1:
+        return None
+    cells = rows[0].strip().strip("|").split("|")
+    if len(cells) < 9:
+        return None
+    return " ".join(cells[-1].split()) or None
 
 
 def normalize_text(text: str) -> str:
     return " ".join(text.replace("`", "").split())
 
 
+def curated_entries(text: str) -> tuple[list[tuple[int, str, re.Match[str]]], list[str]]:
+    """Identify projects independently of link validity for both checks and metrics."""
+    entries = []
+    errors = []
+    seen = {}
+    section = ""
+    fence = None
+    for number, line in enumerate(text.splitlines(), start=1):
+        # A fenced example is not part of the public inventory.
+        if fence:
+            if re.fullmatch(r" {0,3}" + fence + fence[0] + r"*\s*", line):
+                fence = None
+            continue
+        opening = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+        if opening:
+            fence = opening.group(1)
+            continue
+        if line.startswith("## "):
+            section = line[3:].strip()
+            continue
+        bullet = re.match(r"^\s*(?:[-+*]|\d+[.)])\s+", line)
+        links = MARKDOWN_LINK_RE.findall(line)
+        general = [
+            url for label, url in links
+            if label in ("Assessment", "General assessment")
+            or (url.startswith(GENERAL_INDEX) and "/assessments/" in url)
+        ]
+        # Related lists and navigation also use bullets. In other sections,
+        # general Index evidence identifies a project even in a short excerpt.
+        curated = bullet and section in ("Organizational Building Blocks", "Priority Domain Views")
+        if not curated and not general and not any(
+            GENERAL_INDEX_BLOB_BASE + "/" + page in line for page in ("TLDR.md#", "RANKINGS.md#")
+        ):
+            continue
+        matches = list(GENERAL_ASSESSMENT_LINK_RE.finditer(line))
+        if not bullet:
+            errors.append(f"README.md:{number}: put general evidence on the project bullet")
+            continue
+        if len(general) != 1 or len(matches) != 1:
+            errors.append(f"README.md:{number}: expected exactly one general assessment link")
+            continue
+        match = matches[0]
+        harness_id = match.group(1)
+        if harness_id in seen:
+            errors.append(
+                f"README.md:{number}: duplicate canonical Index assessment link for "
+                f"{harness_id} (first entry on line {seen[harness_id]})"
+            )
+            continue
+        seen[harness_id] = number
+        entries.append((number, line, match))
+    return entries, errors
+
+
 def validate(readme_text: str, index_dir: Path) -> tuple[list[str], int]:
-    errors: list[str] = []
-    entries = 0
+    entries, errors = curated_entries(readme_text)
 
     tldr_path = index_dir / "TLDR.md"
     rankings_path = index_dir / "RANKINGS.md"
-    tldr_text = tldr_path.read_text(encoding="utf-8") if tldr_path.is_file() else ""
-    rankings_text = (
-        rankings_path.read_text(encoding="utf-8") if rankings_path.is_file() else ""
-    )
+    tables = {}
+    for path in (tldr_path, rankings_path):
+        if not path.is_file():
+            errors.append(f"canonical general Index file missing: {path}")
+            tables[path.name] = {}
+        else:
+            tables[path.name] = anchored_rows(path.read_text(encoding="utf-8"))
 
-    if not tldr_path.is_file():
-        errors.append(f"canonical general Index file missing: {tldr_path}")
-    if not rankings_path.is_file():
-        errors.append(f"canonical general Index file missing: {rankings_path}")
-
-    for line_number, line in enumerate(readme_text.splitlines(), start=1):
-        assessment_match = GENERAL_ASSESSMENT_LINK_RE.search(line)
-        if not assessment_match:
-            continue
-
-        entries += 1
+    for line_number, line, assessment_match in entries:
         harness_id = assessment_match.group(1)
         prefix = f"README.md:{line_number} [{harness_id}]"
 
@@ -130,7 +188,19 @@ def validate(readme_text: str, index_dir: Path) -> tuple[list[str], int]:
             errors.append(f"{prefix}: assessment link points at a stale or premature path: {actual_relative}; expected {resolved_relative}")
             continue
 
-        front_matter = parse_front_matter(assessment_path.read_text(encoding="utf-8"))
+        try:
+            front_matter = parse_front_matter(assessment_path.read_text(encoding="utf-8"))
+        except ValueError as exc:
+            errors.append(f"{prefix}: {exc}")
+            continue
+
+        status = front_matter.get("status")
+        if status != "included":
+            errors.append(
+                f"{prefix}: general assessment status is {status!r}, expected 'included'"
+            )
+            continue
+
         canonical_harness_id = front_matter.get("harness_id")
         canonical_repository = front_matter.get("repository")
 
@@ -162,17 +232,21 @@ def validate(readme_text: str, index_dir: Path) -> tuple[list[str], int]:
         expected_ranking = f"{GENERAL_INDEX_BLOB_BASE}/RANKINGS.md#{harness_id}"
         urls = [url for _, url in links]
 
-        if expected_tldr not in urls:
-            errors.append(f"{prefix}: missing general Index TL;DR link {expected_tldr}")
-        if expected_ranking not in urls:
-            errors.append(f"{prefix}: missing general Index Ranking link {expected_ranking}")
+        for label, expected in (("TL;DR", expected_tldr), ("Ranking", expected_ranking)):
+            page = expected.split("#", 1)[0]
+            if expected not in urls:
+                errors.append(f"{prefix}: missing general Index {label} link {expected}")
+            elif sum(url.split("#", 1)[0] == page for url in urls) != 1:
+                errors.append(f"{prefix}: ambiguous general Index {label} links")
 
-        if tldr_text and not has_explicit_anchor(tldr_text, harness_id):
-            errors.append(f"{prefix}: general Index TLDR.md has no explicit anchor #{harness_id}")
-        if rankings_text and not has_explicit_anchor(rankings_text, harness_id):
-            errors.append(
-                f"{prefix}: general Index RANKINGS.md has no explicit anchor #{harness_id}"
-            )
+        for name, table in tables.items():
+            if harness_id not in table:
+                errors.append(f"{prefix}: general Index {name} has no explicit anchor #{harness_id}")
+            elif len(table[harness_id]) > 1:
+                errors.append(f"{prefix}: general Index {name} repeats anchor #{harness_id}")
+            elif not matches_project_cell(table[harness_id][0], "assessments/" + resolved_relative,
+                                          canonical_repository or ""):
+                errors.append(f"{prefix}: general Index {name} anchor target does not match the assessment")
 
         if STATE_VECTOR_RE.search(line):
             errors.append(
@@ -190,7 +264,7 @@ def validate(readme_text: str, index_dir: Path) -> tuple[list[str], int]:
                 "link to the general Index instead"
             )
 
-        signature = canonical_tldr_signature(tldr_text, harness_id) if tldr_text else None
+        signature = canonical_tldr_signature(tables["TLDR.md"].get(harness_id, []))
         if signature and len(signature) >= 30:
             if normalize_text(signature) in normalize_text(line):
                 errors.append(
@@ -198,10 +272,10 @@ def validate(readme_text: str, index_dir: Path) -> tuple[list[str], int]:
                     "keep the curated description distinct and link to the general Index"
                 )
 
-    if entries == 0:
+    if not entries:
         errors.append("README.md: no general-Index-backed curated harness entries found")
 
-    return errors, entries
+    return errors, len(entries)
 
 
 def main() -> int:

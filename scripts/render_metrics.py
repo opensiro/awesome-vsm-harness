@@ -6,15 +6,14 @@ import argparse
 import json
 from pathlib import Path
 
-from validate_index_consistency import ASSESSMENT_LINK_RE
+from validate_index_consistency import curated_entries
 
 
 def parse_curated_ids(text: str) -> list[str]:
-    identities = ASSESSMENT_LINK_RE.findall(text)
-    unique = list(dict.fromkeys(identities))
-    if len(identities) != len(unique):
-        raise ValueError("duplicate canonical Index assessment link in curated README")
-    return unique
+    entries, errors = curated_entries(text)
+    if errors:
+        raise ValueError("\n".join(errors))
+    return [match.group(1) for _, _, match in entries]
 
 
 def compute_core_metrics(repo: Path) -> dict[str, object]:
