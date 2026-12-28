@@ -19,11 +19,10 @@ GENERAL_ASSESSMENT_LINK_RE = re.compile(
 ASSESSMENT_LINK_RE = GENERAL_ASSESSMENT_LINK_RE
 MARKDOWN_LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
 EXPLICIT_ANCHOR = re.compile(r"""<a\s+id=(["'])([^"']+)\1\s*>\s*</a>""", re.IGNORECASE)
-STATE_VECTOR_RE = re.compile(
-    r"(?<![A-Za-z0-9])(?:A|C|P|—|\?)(?:\s+(?:A|C|P|—|\?)){5}(?![A-Za-z0-9])"
-)
+STATE = r"(?:[AC](?:\(P\))?|P|—|\?)"
+STATE_VECTOR_RE = re.compile(rf"(?<![A-Za-z0-9_]){STATE}(?:\s+{STATE}){{5}}(?![A-Za-z0-9_(])")
 STATE_ASSIGNMENT_RE = re.compile(
-    r"\bS(?:1|2|3\*?|4|5)\s*(?:=|:)\s*(?:A|C|P|—|\?)(?![A-Za-z0-9])"
+    rf"\bS(?:[1245]|3(?:\\?\*)?)\s*[=:]\s*{STATE}(?![A-Za-z0-9_(])"
 )
 RANK_VALUE_RE = re.compile(
     r"\b(?:autonomy\s+)?rank(?:ing)?\s*(?:#|=|:)?\s*\d+\b", re.IGNORECASE
@@ -64,6 +63,22 @@ def anchored_rows(text: str) -> dict[str, list[str]]:
             for anchor in EXPLICIT_ANCHOR.finditer(line):
                 rows.setdefault(anchor.group(2), []).append(line)
     return rows
+
+
+def matches_project_cell(row: str, relative: str, repository: str) -> bool:
+    """Resolve the anchored project cell, including the older direct-repository format."""
+    anchors = list(EXPLICIT_ANCHOR.finditer(row))
+    if len(anchors) != 1 or not repository:
+        return False
+    cell = row[anchors[0].end():].split("|", 1)[0].strip()
+    legacy = MARKDOWN_LINK_RE.fullmatch(cell)
+    if legacy:
+        return normalize_repository_url(legacy[2]) == normalize_repository_url(repository)
+    linked = re.fullmatch(
+        r"\[[^\]]+\]\((assessments/[^)\s]+)\)\s+\(\[source\]\((https?://[^)\s]+)\)\)", cell
+    )
+    return bool(linked and linked[1] == relative
+                and normalize_repository_url(linked[2]) == normalize_repository_url(repository))
 
 
 def canonical_tldr_signature(rows: list[str]) -> str | None:
@@ -229,6 +244,9 @@ def validate(readme_text: str, index_dir: Path) -> tuple[list[str], int]:
                 errors.append(f"{prefix}: general Index {name} has no explicit anchor #{harness_id}")
             elif len(table[harness_id]) > 1:
                 errors.append(f"{prefix}: general Index {name} repeats anchor #{harness_id}")
+            elif not matches_project_cell(table[harness_id][0], "assessments/" + resolved_relative,
+                                          canonical_repository or ""):
+                errors.append(f"{prefix}: general Index {name} anchor target does not match the assessment")
 
         if STATE_VECTOR_RE.search(line):
             errors.append(

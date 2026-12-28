@@ -132,8 +132,8 @@ The consistency check also verifies the following for each entry.
 - each of `status`, `harness_id` and `repository` occurs exactly once in the assessment header;
 - the assessment filename and canonical `harness_id` agree;
 - the entry's upstream repository matches the assessment `repository` field;
-- the entry has one general TL;DR link and one general Ranking link, both using that `harness_id` with anchors in the canonical generated files;
-- the entry does not copy a six-state vector, per-system state assignment, or numeric rank that belongs in the Index.
+- the entry has one general TL;DR link and one general Ranking link, both using that `harness_id`. Each anchored project cell must link to the same repository and, where present, the same assessment file;
+- the entry does not copy a six-state vector, per-system state assignment, or numeric rank that belongs in the Index. This includes vectors with optional parent modes such as `A(P)` and `C(P)`.
 
 The validator deliberately does **not** decide whether a harness is representative, organizationally distinctive, well evidenced, relevant to a domain, or currently important. Those remain curation judgments.
 

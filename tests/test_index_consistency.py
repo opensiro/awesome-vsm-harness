@@ -227,6 +227,42 @@ status: included
             self.assert_error_contains(self.valid_entry, f"{name} repeats anchor")
             path.write_text(text)
 
+    def test_anchor_must_still_identify_the_same_assessment_and_repository(self):
+        project = "[Alpha](https://github.com/example/alpha)"
+        linked = "[Alpha](assessments/al/alpha.md) ([source](https://github.com/example/alpha))"
+        for name in ("TLDR.md", "RANKINGS.md"):
+            path = self.index_dir / name
+            text = path.read_text()
+            path.write_text(text.replace(project, linked))
+            self.assertEqual(validate(self.valid_entry, self.index_dir), ([], 1))
+            for wrong in (linked.replace("al/alpha", "be/beta"), linked.replace("example/", "fork/"),
+                          linked.replace("al/alpha", "alpha"), project.replace("example/", "fork/"),
+                          linked.split(" ")[0], linked + " " + project):
+                with self.subTest(page=name, target=wrong):
+                    path.write_text(text.replace(project, wrong))
+                    self.assert_error_contains(self.valid_entry, f"{name} anchor target")
+            path.write_text(text)
+
+    def test_parent_modes_in_any_vector_position_are_detected(self):
+        for token in ("A(P)", "C(P)"):
+            for position in range(6):
+                vector = ["A", "C", "P", "?", "—", "A"]
+                vector[position] = token
+                with self.subTest(token=token, position=position):
+                    self.assert_error_contains(self.valid_entry + " " + " ".join(vector), "six-state")
+        self.assert_error_contains(self.valid_entry + " A(P) C(P) A(P) C(P) A(P) C(P)", "six-state")
+
+    def test_escaped_audit_assignments_and_parent_modes_are_detected(self):
+        for assignment in (r"S3\*: C(P)", r"S3\*=A", "S3*=A(P)", "S5: P"):
+            with self.subTest(assignment=assignment):
+                self.assert_error_contains(self.valid_entry + " " + assignment, "per-system")
+
+    def test_partial_vectors_and_ordinary_descriptions_are_not_assignments(self):
+        for note in ("A(P) C — P ?", r"S3\*: Coordination and review.", "S1: Automated service.",
+                     "A(P) shows the optional parent path."):
+            with self.subTest(note=note):
+                self.assertEqual(validate(self.valid_entry + " " + note, self.index_dir), ([], 1))
+
     def test_state_vector_duplication_fails(self):
         readme = self.valid_entry.replace(
             "Organizational summary.",
